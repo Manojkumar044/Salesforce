@@ -1,0 +1,2773 @@
+import { LightningElement, track, wire, api } from 'lwc';
+import fetchFunctionalGroups from '@salesforce/apex/L2I_FunctionalGroupSetup.fetchFunctionalGroups';
+import saveFunctionalGroups from '@salesforce/apex/L2I_FunctionalGroupSelectorHandler.saveFunctionalGroups';
+import deleteFunctionalGroups from '@salesforce/apex/L2I_FunctionalGroupSelectorHandler.deleteFunctionalGroups';
+import getFunctionalGroupSelectors from '@salesforce/apex/L2I_FunctionalGroupSelectorHandler.getFunctionalGroupSelectors';
+import getDealQuotes from '@salesforce/apex/L2I_QuoteRetrievalForDeal.getDealQuotes';
+import updateFunctionalGroups from '@salesforce/apex/L2I_FunctionalGroupSelectorHandler.updateFunctionalGroups';
+import addRecipients from '@salesforce/apex/L2I_FunctionalGroupSelectorHandler.addRecipients';
+import removeRecipient from '@salesforce/apex/L2I_FunctionalGroupSelectorHandler.removeRecipient';
+import saveDynamicTables from '@salesforce/apex/L2I_FunctionalResponseHandler.saveDynamicTables';
+import getFunctionalResponses from '@salesforce/apex/L2I_FunctionalResponseHandler.getFunctionalResponses';
+import updateDynamicTables from '@salesforce/apex/L2I_FunctionalResponseHandler.updateDynamicTables';
+import deleteFunctionalResponse from '@salesforce/apex/L2I_FunctionalResponseHandler.deleteFunctionalResponse';
+// NOTE: Assuming sendEmailsToRecipients and sendCustomNotifications are available either in the LWC or the Apex class.
+// import sendEmailsToRecipients from '@salesforce/apex/L2I_QuoteLaunchHandler.sendEmailsToRecipients'; 
+// import sendCustomNotifications from '@salesforce/apex/L2I_QuoteLaunchHandler.sendCustomNotifications'; 
+import { ShowToastEvent } from 'lightning/platformShowToastEvent';
+import { refreshApex } from '@salesforce/apex';
+import { updateRecord, getRecord } from 'lightning/uiRecordApi';
+import cloneFunctionalResponse from '@salesforce/apex/L2I_FunctionalResponseHandler.cloneFunctionalResponse';
+import USER_ID from '@salesforce/user/Id';
+// import NAME_FIELD from '@salesforce/schema/L2I_Support_Request__c.Name';
+import getUserIdentification from '@salesforce/apex/L2I_FunctionalResponseHandler.getUserIdentification';
+import getQuotesBySupportRequest from '@salesforce/apex/L2I_QuotesController.getQuotesBySupportRequest';
+
+// Import custom labels
+import quoteLabel from "@salesforce/label/c.L2I_QuoteLaunch_Quote";
+import partNumberLabel from "@salesforce/label/c.L2I_QuoteLaunch_PartNumber";
+import descriptionLabel from "@salesforce/label/c.L2I_QuoteLaunch_Description";
+import effortHoursLabel from "@salesforce/label/c.L2I_QuoteLaunch_EffortHours";
+import costLabel from "@salesforce/label/c.L2I_QuoteLaunch_Cost";
+import priceLabel from "@salesforce/label/c.L2I_QuoteLaunch_Price";
+import chargeMethodLabel from "@salesforce/label/c.L2I_QuoteLaunch_ChargeMethod";
+import proposalMgmtCommentsLabel from "@salesforce/label/c.L2I_QuoteLaunch_ProposalMgmtComments";
+import projectMgmtCommentsLabel from "@salesforce/label/c.L2I_QuoteLaunch_ProjectMgmtComments";
+import functionalGroupCommentsLabel from "@salesforce/label/c.L2I_QuoteLaunch_FunctionalGroupComments";
+import leadTimeSupportedLabel from "@salesforce/label/c.L2I_QuoteLaunch_LeadTimeSupported";
+import phase1DateLabel from "@salesforce/label/c.L2I_QuoteLaunch_Phase1Date";
+import phase1InformationLabel from "@salesforce/label/c.L2I_QuoteLaunch_Phase1Information";
+import phase2DateLabel from "@salesforce/label/c.L2I_QuoteLaunch_Phase2Date";
+import phase2InformationLabel from "@salesforce/label/c.L2I_QuoteLaunch_Phase2Information";
+import earliestDeliveryDateLabel from "@salesforce/label/c.L2I_QuoteLaunch_EarliestDeliveryDate";
+import deleteLabel from "@salesforce/label/c.L2I_QuoteLaunch_DeleteLine";
+import copyLabel from "@salesforce/label/c.L2I_QuoteLaunch_Copy";
+
+// Import the new Apex method for selective recall
+import recallFunctionalResponses from '@salesforce/apex/L2I_FunctionalResponseHandler.recallFunctionalResponses';
+
+
+const FIELDS = ['L2I_Support_Request__c.Executive_Summary__c', 'L2I_Support_Request__c.Status__c', 'L2I_Support_Request__c.Name'];
+
+export default class L2I_QuoteLaunch extends LightningElement {
+    isLookupEdit = false;
+    executiveSummary = '';
+    srQuotesData = '';
+    @track records = [];
+    @track selectedRecords = [];
+    @track isModalOpen = false;
+    @track functionalGroupsSelectors = [];
+    @track draftValues = [];
+    @track dealQuotes = [];
+    @api recordId;
+    @track recordName; // To store Support Request Name
+    @track paginatedSelectedRecords = [];
+    @track paginatedDealQuotes = [];
+    selectedCurrentPage = 1;
+    selectedPageSize = 5;
+    isTeamsVisible = false;
+    quotesCurrentPage = 1;
+    quotesPageSize = 5;
+    @track selectedQuotes = [];
+    @track dynamicTables = [];
+    isPhase1Disabled = false;
+    isPhase2Disabled = false;
+    isEarliestDateDisabled = false;
+    @track savedResponseTables = [];
+    @track selectedQuotes = [];
+    quoteLaunch = false;
+    recallQuote = false;
+    addEditButton = false;
+    isGenerateTableDisabled = false;
+    @track savedResponseQuotes = [];
+    @track paginatedSavedResponseQuotes = [];
+    currentPage = 1;
+    pageSize = 5;
+    wiredFunctionalResponsesResult;
+    loggedInUserId = USER_ID;
+    @track renderFlow = false;
+    @track renderQuoteLaunchFlow = false;
+    @track flowParams = [];
+    flowemails = [];
+    isModalOpen2 = false; //additional recipients
+    selectedFunctionalGroupId;//additional recipients
+    selectedFunctionalGroupName;//additional recipients
+    selectedRecipients = [];//additional recipients
+    selectedUserIds = [];//additional recipients
+    @track userIdentification;
+    @track profileName;
+    teamsWithExtraFields = [
+        'Structures',
+        'Certification',
+        'Systems Installation Engineering',
+        'Project Management',
+        'Customer Solutions',
+        'Technical Publications',
+        'Training',
+        'Media Creative Services',
+        'OEM Team Airbus',
+        'OEM Team Boeing',
+        'Procurement Hardware',
+        'Procurement Software',
+        'Commitment Management Board (CMB)',
+        'PMO (RM/RD)'
+    ];
+
+    projectManagementTeams = [
+        'Project Management'
+    ];
+
+    supportRequestStatusList = [
+        'Quotation in Progress',
+        'Quotation Completed',
+        'SR Completed',
+        'Revise',
+        'Complete'
+    ];
+    @track isCloneModalOpen = false;
+    @track cloneOptionSelected = '';
+    cloneOptions = [
+        { label: 'Yes', value: 'yes' },
+        { label: 'No', value: 'no' },
+    ];
+    cloneTableIndex;
+    cloneQuoteIndex;
+
+    // --- New Recall Modal Properties ---
+    @track isRecallSelectionModalOpen = false;
+    @track recallFunctionalGroups = [];
+    @track selectedGroupsToRecall = [];
+
+    // Columns for the Recall Selection Modal
+    recallColumns = [
+        { label: 'Functional Group/Team', fieldName: 'FunctionalGroupName' },
+        { label: 'Responsible Individual', fieldName: 'ResponsibleIndividual' },
+        { label: 'Current Status', fieldName: 'SupportRequestStatus' } // Assuming this is available
+    ];
+    // --- End New Recall Modal Properties ---
+
+
+    label = {
+        quoteLabel,
+        partNumberLabel,
+        descriptionLabel,
+        effortHoursLabel,
+        costLabel,
+        priceLabel,
+        chargeMethodLabel,
+        proposalMgmtCommentsLabel,
+        projectMgmtCommentsLabel,
+        functionalGroupCommentsLabel,
+        leadTimeSupportedLabel,
+        phase1DateLabel,
+        phase1InformationLabel,
+        phase2DateLabel,
+        phase2InformationLabel,
+        earliestDeliveryDateLabel,
+        copyLabel,
+        deleteLabel
+
+    };
+
+    connectedCallback() {
+        console.log('Connected callback executed');
+        this.initializeComponent();
+    }
+
+    async initializeComponent() {
+        try {
+            await this.fetchUserIdentification();
+            this.refreshFunctionalResponses();
+            this.filterQuotesForResponses();
+            this.refreshFunctionalGroups();
+
+        } catch (error) {
+            console.error('Error in initialization:', error);
+        }
+    }
+
+    getOpportunityUrl(quote) {
+        return `https://panacorp--devr5.sandbox.lightning.force.com/lightning/r/Opportunity/${quote.Sales_Opportunity__c}/view`;
+    }
+
+    @wire(getRecord, { recordId: '$recordId', fields: FIELDS })
+    wiredSupportRequest({ error, data }) {
+        if (data) {
+            this.recordName = data.fields.Name.value; // Capture SR Name
+            const htmlContent = data.fields.Executive_Summary__c.value;
+            const container = this.template.querySelector('[data-id="richTextContainer"]');
+            if (container) {
+                container.innerHTML = htmlContent;
+            }
+            const status = data.fields.Status__c.value;
+            this.recallQuote = status !== 'Quotation in Progress';
+            this.addEditButton = status === 'Prepare for Quote Launch';
+            this.isGenerateTableDisabled = status === 'Prepare for Quote Launch';
+            this.quoteLaunch = status === 'Prepare for Quote Launch';
+            this.isTeamsVisible = status !== 'Prepare for Quote Launch';
+
+        } else if (error) {
+            console.error('Error fetching rich text field:', error);
+        }
+    }
+
+    async fetchUserIdentification() {
+        // ... (existing logic for fetchUserIdentification)
+        getUserIdentification({ userId: this.loggedInUserId })
+            .then((result) => {
+                this.userIdentification = result.userIdentification;
+                this.profileName = result.profileName;
+
+                console.log('User Identification:', this.userIdentification);
+                console.log('Profile Name:', this.profileName);
+
+                this.isReminderDisabled = this.userIdentification == 'Proposal Management Team' ? true : false;
+                this.loadFunctionalResponses();
+
+
+            })
+            .catch((error) => {
+                console.error('Error fetching user identification:', error);
+            });
+
+    }
+
+    @wire(getQuotesBySupportRequest, { supportRequestId: '$recordId' })
+    wiredQuotes({ error, data }) {
+        // ... (existing logic for wiredQuotes)
+        if (data) {
+            // Map through each quote and add a new field: opportunityUrl
+            this.srQuotesData = data.map(quote => ({
+                ...quote,
+                opportunityUrl: `https://panacorp--devr5.sandbox.lightning.force.com/lightning/r/Opportunity/${quote.Sales_Opportunity__c}/view`,
+                dealOpportunityUrl: `https://panacorp--devr5.sandbox.lightning.force.com/lightning/r/Opportunity/${quote.Deal_Opportunity__c}/view`
+            }));
+        } else if (error) {
+            this.error = error;
+            console.error('Error fetching quotes:', error);
+        }
+    }
+
+
+
+    @wire(fetchFunctionalGroups)
+    wiredRecords({ error, data }) {
+        // ... (existing logic for wiredRecords)
+        if (data) {
+
+            this.records = data.map(record => ({
+                ...record,
+                isSelected: false,
+                ResponseRequired: false
+            }));
+
+
+        } else if (error) {
+            console.error('Error fetching functional groups: ', error);
+        }
+    }
+
+    @wire(getFunctionalGroupSelectors, { supportRequestId: '$recordId' })
+    wiredFunctionalGroups(result) {
+        this.wiredFunctionalGroupsData = result;
+        const { data, error } = result;
+
+        if (data) {
+            this.functionalGroupsSelectors = data;
+
+            this.updateSelectedPagination();
+            // Populate groups for recall: only those who have provided a response or are 'In-Progress'
+            this.recallFunctionalGroups = data.filter(group => 
+                this.savedResponseTables.some(table => 
+                    table.groupName === group.FunctionalGroupName && 
+                    table.quotes.some(quote => 
+                        quote.Status !== 'Prepare for Quote Launch' && 
+                        quote.Status !== 'Completed' &&
+                        quote.Status !== 'In-Progress'
+                    )
+                )
+            ).map(group => ({
+                ...group,
+                FunctionalGroupName: group.FunctionalGroupName,
+                ResponsibleIndividual: group.ResponsibleIndividual,
+                // Assuming status logic or fetching can determine the overall status for display
+                SupportRequestStatus: this.savedResponseTables.find(table => table.groupName === group.FunctionalGroupName)?.quotes[0]?.Status || 'In-Progress',
+                isSelected: false // New field for recall selection
+            }));
+
+        } else if (error) {
+            console.error('Error fetching Functional Group Selectors:', error);
+        }
+    }
+    // ... (rest of the existing methods like handleRowAction, closeModal, handleUsersSelected, handleAddRecipients, handleRecipientRowAction, refreshSelectedGroup, showToast, refreshFunctionalGroups, wiredDealQuotes, getters)
+    // ... (Your existing implementation of handleRowAction, closeModal, handleUsersSelected, handleAddRecipients, handleRecipientRowAction, refreshSelectedGroup, showToast, refreshFunctionalGroups is assumed to be here.)
+
+    get isRecallButtonDisabled() {
+        // Should only be enabled if status is 'Quotation in Progress' or similar (i.e., not 'Prepare for Quote Launch')
+        return this.userIdentification !== 'Proposal Management Team' || this.recallQuote;
+    }
+    get isQuoteLaunchButtonDisabled() {
+        return this.userIdentification !== 'Proposal Management Team' || this.quoteLaunch;
+    }
+    get isAddEditFunctionalTeamDisabled() {
+        return this.userIdentification !== 'Proposal Management Team' || this.addEditButton;
+    }
+
+    get isGenerateTableButtonDisabled() {
+        return this.userIdentification !== 'Proposal Management Team' || this.isGenerateTableDisabled;
+    }
+
+    // ... (Your existing pagination methods for selected functional groups)
+    paginateData(data, currentPage, pageSize) {
+        const start = (currentPage - 1) * pageSize;
+        return data.slice(start, start + pageSize).map((record, index) => ({
+            ...record,
+            serialNumber: start + index + 1
+        }));
+    }
+
+    updateSelectedPagination() {
+        this.paginatedSelectedRecords = this.paginateData(this.functionalGroupsSelectors, this.selectedCurrentPage, this.selectedPageSize);
+    }
+
+    handleSelectedNext() {
+        if (this.selectedCurrentPage < Math.ceil(this.functionalGroupsSelectors.length / this.selectedPageSize)) {
+            this.selectedCurrentPage++;
+            this.updateSelectedPagination();
+        }
+    }
+
+    handleSelectedPrevious() {
+        if (this.selectedCurrentPage > 1) {
+            this.selectedCurrentPage--;
+            this.updateSelectedPagination();
+        }
+    }
+
+    get isSelectedFirstPage() {
+        return this.selectedCurrentPage === 1;
+    }
+
+    get isSelectedLastPage() {
+        return this.selectedCurrentPage === Math.ceil(this.functionalGroupsSelectors.length / this.selectedPageSize);
+    }
+
+    handleOpenModal() {
+        this.isModalOpen = true;
+
+        this.records = this.records.map(record => {
+            const isAlreadySelected = this.functionalGroupsSelectors.some(
+                (selected) => {
+
+                    if (selected.FunctionalGroupName === record.FunctionalGroupName && selected.ResponsibleIndividual === record.ResponsibleIndividualName)
+                        return selected;
+                }
+            );
+            return { ...record, isSelected: isAlreadySelected };
+        });
+    }
+
+    handleCloseModal() {
+        this.isModalOpen = false;
+    }
+
+
+    handleCheckboxChange(event) {
+        const recordId = event.target.dataset.id;
+        const isChecked = event.target.checked;
+        this.records = this.records.map(record =>
+            record.Id === recordId ? { ...record, isSelected: isChecked } : record
+        );
+    }
+
+
+    handleSave() {
+
+        const selectedRecords = this.records.filter(record => record.isSelected);
+
+        const existingSelectors = this.functionalGroupsSelectors.map(selector => ({
+            FunctionalGroupName: selector.FunctionalGroupName,
+            ResponsibleIndividual: selector.ResponsibleIndividual,
+            Id: selector.Id
+        }));
+
+
+        const newRecords = selectedRecords.filter(record => {
+            return !existingSelectors.some(existing =>
+                existing.FunctionalGroupName === record.FunctionalGroupName &&
+                existing.ResponsibleIndividual === record.ResponsibleIndividualName
+            );
+        });
+
+
+        const recordsToDelete = existingSelectors.filter(existing => {
+            return !selectedRecords.some(record =>
+                existing.FunctionalGroupName === record.FunctionalGroupName &&
+                existing.ResponsibleIndividual === record.ResponsibleIndividualName
+            );
+        });
+
+        const recordsToSave = newRecords.map(record => ({
+            sobjectType: 'Functional_Group_Selection__c',
+            Functional_Group__c: record.Id,
+            Support_Request__c: this.recordId,
+            Response_Required__c: record.ResponseRequired || false,
+            PM_Team_Guidance__c: record.PM_Team_Guidance__c || '',
+            Additional_Recipients__c: record.Additional_Recipients__c || '',
+            Responsible_Individual__c: record.ResponsibleIndividualId || '',
+            Distribution_List__c: record.DistributionList || ''
+        }));
+
+        Promise.all([
+
+            recordsToSave.length > 0 ? saveFunctionalGroups({ functionalGroups: recordsToSave }) : Promise.resolve(),
+
+            recordsToDelete.length > 0 ? deleteFunctionalGroups({ functionalGroupIds: recordsToDelete.map(record => record.Id) }) : Promise.resolve()
+        ])
+            .then(() => {
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Success',
+                        message: 'Changes have been saved successfully!',
+                        variant: 'success'
+                    })
+                );
+                this.isModalOpen = false;
+                this.refreshFunctionalGroups();
+                this.refreshFunctionalResponses();
+                // this.isGenerateTableDisabled = false;
+            })
+            .catch(error => {
+                console.error(error);
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Error Saving Changes',
+                        message: error.body.message,
+                        variant: 'error'
+                    })
+                );
+            });
+    }
+
+    // ... (Your existing methods for table columns, inline editing, pagination for deal quotes, generateTables, and input handlers)
+
+    //Testing for lookup update 5844
+
+    handleValueChange(event) {
+        const { context: Id, fieldName, value } = event.detail.data;
+
+        // Make sure we only send lookup Ids (not objects like {label, value})
+        const fieldValue = (value && value.value) ? value.value : value;
+
+        const updated = { Id, [fieldName]: fieldValue };
+
+        console.log(' handleValueChange update:', JSON.stringify(updated));
+
+        this.updateDraftValues(updated);
+        this.updateDataValues(updated);
+    }
+
+
+    updateDataValues(updateItem) {
+        this.paginatedSelectedRecords = this.paginatedSelectedRecords.map(row =>
+            row.Id === updateItem.Id ? { ...row, ...updateItem } : row
+        );
+    }
+
+    updateDraftValues(updateItem) {
+        const i = this.draftValues.findIndex(d => d.Id === updateItem.Id);
+        if (i >= 0) {
+            this.draftValues[i] = { ...this.draftValues[i], ...updateItem };
+        } else {
+            this.draftValues = [...this.draftValues, updateItem];
+        }
+
+        console.log('📝 Draft Values updated:', JSON.stringify(this.draftValues));
+    }
+
+
+    handleSaveInlineEdit(event) {
+        // const updatedFields = event.detail.draftValues;
+        //    console.log(' Draft Values before save:', JSON.stringify(updatedFields));
+
+
+        // 1. Collect both inline + lookup edits
+        const standardEdits = event.detail.draftValues || [];
+        const lookupEdits = this.draftValues || [];
+
+        // 2. Merge them (lookup overwrites inline if same Id)
+        const mergedEdits = [...standardEdits];
+        lookupEdits.forEach(update => {
+            const idx = mergedEdits.findIndex(d => d.Id === update.Id);
+            if (idx >= 0) {
+                mergedEdits[idx] = { ...mergedEdits[idx], ...update };
+            } else {
+                mergedEdits.push(update);
+            }
+        });
+
+        console.log(' Draft Values before save:', JSON.stringify(mergedEdits));
+
+        const recordsToUpdate = mergedEdits.map(draft => {
+            const fullRecord = this.functionalGroupsSelectors.find(record => record.Id === draft.Id);
+            return {
+                Id: draft.Id,
+                Response_Required__c: draft.ResponseRequired !== undefined ? draft.ResponseRequired : fullRecord.ResponseRequired,
+                PM_Team_Guidance__c: draft.PMTeamGuidance !== undefined ? draft.PMTeamGuidance : fullRecord.PMTeamGuidance,
+                Additional_Recipients__c: draft.AdditionalRecipients !== undefined ? draft.AdditionalRecipients : fullRecord.AdditionalRecipients,
+                Additional_Assignee__c: draft.Additional_Assignee__c !== undefined ? draft.Additional_Assignee__c : fullRecord.Additional_Assignee__c
+            };
+        });
+
+        updateFunctionalGroups({ functionalGroups: recordsToUpdate })
+            .then(() => {
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Success',
+                        message: 'Records updated successfully!',
+                        variant: 'success'
+                    })
+                );
+
+                this.refreshFunctionalGroups();
+                this.isLookupEdit = false;
+                this.draftValues = [];
+
+
+            })
+            .catch(error => {
+                console.error('Error updating records:', error);
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Error',
+                        message: 'Failed to update records: ' + error.body.message,
+                        variant: 'error'
+                    })
+                );
+            });
+
+
+    }
+
+
+    // Columns for Functional Groups Table
+    columns = [
+
+        { label: 'Functional Group/Team', fieldName: 'FunctionalGroupName' },
+        {
+            label: 'Functional Response Required ?',
+            fieldName: 'ResponseRequired',
+            type: 'boolean',
+            editable: true
+        }, { label: 'Responsible Individual', fieldName: 'ResponsibleIndividual', editable: false },
+        { label: 'PM Team Guidance', fieldName: 'PMTeamGuidance', editable: true },
+
+        {
+            label: 'Additional Recipients',
+            fieldName: 'userNames',
+            type: 'text',
+            editable: false,
+            wrapText: true,
+            cellAttributes: {
+
+                style: 'padding-right:40px; white-space:normal; word-break:break-word;'
+            }
+        },
+        {
+            label: '',
+            type: 'button-icon',
+            fixedWidth: 35,
+            sortable: false,
+            typeAttributes: {
+                iconName: 'utility:edit',
+                title: 'Edit',
+                name: 'edit',
+                variant: 'border-filled',
+                alternativeText: 'Edit'
+            },
+            cellAttributes: {
+
+                style: 'transform: translateX(-40px); z-index:2; border-left:0; background:transparent;'
+            }
+        },
+        {
+            label: 'Additional Assignee',
+            fieldName: 'AdditionalAssigneeId',
+            type: 'lookup',
+
+
+            typeAttributes: {
+                placeholder: 'Search User',
+                object: 'Functional_Group_Selection__c',    // parent object
+                fieldName: 'Additional_Assignee__c',
+                label: { fieldName: 'AdditionalAssignee' },
+                value: { fieldName: 'AdditionalAssigneeId' },
+                context: { fieldName: 'Id' },
+                variant: 'label-hidden'
+            }
+        }
+    ];
+
+    recipientColumns = [
+        {
+            label: 'User Name',
+            fieldName: 'userName',
+            type: 'text'
+        },
+        {
+            type: 'button-icon',
+            fixedWidth: 50,
+            typeAttributes: {
+                iconName: 'utility:delete',
+                title: 'Remove',
+                name: 'delete',
+                variant: 'bare',
+                alternativeText: 'Remove'
+            }
+        }
+    ];
+
+
+    //Deal Quote Columns
+    quoteColumns = [
+        { label: 'Quote Number', fieldName: 'Name' },
+        { label: 'Quote Description', fieldName: 'Description' },
+        { label: 'Sales Opportunity', fieldName: 'OpportunityName' }
+    ];
+
+    //Deal Quotes Pagination
+    updateQuotesPagination() {
+        this.paginatedDealQuotes = this.paginateData(
+            this.dealQuotes,
+            this.quotesCurrentPage,
+            this.quotesPageSize
+        ).map((quote) => ({
+            ...quote,
+            isSelected: this.selectedQuotes.some((selected) => selected.Id === quote.Id)
+        }));
+    }
+
+    handleQuotesNext() {
+        if (this.quotesCurrentPage < Math.ceil(this.dealQuotes.length / this.quotesPageSize)) {
+            this.quotesCurrentPage++;
+            this.updateQuotesPagination();
+        }
+    }
+
+    handleQuotesPrevious() {
+        if (this.quotesCurrentPage > 1) {
+            this.quotesCurrentPage--;
+            this.updateQuotesPagination();
+        }
+    }
+
+    get isQuotesFirstPage() {
+        return this.quotesCurrentPage === 1;
+    }
+
+    get isQuotesLastPage() {
+        return this.quotesCurrentPage === Math.ceil(this.dealQuotes.length / this.quotesPageSize);
+    }
+    get selectedQuoteIds() {
+        return this.selectedQuotes.map((quote) => quote.Id);
+    }
+
+    handleQuoteRowSelection(event) {
+        const selectedRows = event.detail.selectedRows;
+
+        selectedRows.forEach((quote) => {
+            if (!this.selectedQuotes.some((selected) => selected.Id === quote.Id)) {
+                this.selectedQuotes.push(quote);
+            }
+        });
+
+        this.paginatedDealQuotes.forEach((quote) => {
+            if (!selectedRows.some((selected) => selected.Id === quote.Id)) {
+                this.selectedQuotes = this.selectedQuotes.filter((selected) => selected.Id !== quote.Id);
+            }
+        });
+
+        console.log('Selected Quotes:', JSON.stringify(this.selectedQuotes));
+    }
+
+
+    generateTables() {
+        const responseRequiredGroups = this.functionalGroupsSelectors.filter(group => group.ResponseRequired);
+
+        if (!responseRequiredGroups.length) {
+            this.dispatchEvent(
+                new ShowToastEvent({
+                    title: 'Error',
+                    message: 'No functional groups with "Functional Response Required" checked were selected.',
+                    variant: 'error'
+                })
+            );
+            return;
+        }
+
+        if (!this.selectedQuotes.length) {
+            this.dispatchEvent(
+                new ShowToastEvent({
+                    title: 'Error',
+                    message: 'Please select at least one quote.',
+                    variant: 'error'
+                })
+            );
+            return;
+        }
+
+        this.dynamicTables = responseRequiredGroups.map(group => ({
+            groupName: group.FunctionalGroupName,
+            groupId: group.Id,
+            responsible: group.ResponsibleIndividualName,
+            hasExtraFields: this.teamsWithExtraFields.includes(group.FunctionalGroupName),
+            isProjectManagement: this.projectManagementTeams.includes(group.FunctionalGroupName),
+            showPhaseColumns: this.selectedQuotes.some(quote => quote.leadTimeSupported === 'Yes'),
+            //quotes: selectedQuotes
+            quotes: this.selectedQuotes.map(quote => ({
+                ...quote,
+                showPhaseFields: quote.leadTimeSupported === 'Yes'
+
+            }))
+        }));
+
+        console.log('Generated Tables:', JSON.stringify(this.dynamicTables));
+    }
+
+    handleLeadTimeChange(event) {
+        const tableIndex = event.target.dataset.tableIndex;
+        const quoteIndex = event.target.dataset.quoteIndex;
+        const newValue = event.detail.value;
+
+        console.log('Lead Time Change:', { tableIndex, quoteIndex, newValue });
+
+        const quote = this.dynamicTables[tableIndex].quotes[quoteIndex];
+        quote.leadTimeSupported = newValue;
+
+        if (newValue === 'Yes') {
+            quote.isPhase1Disabled = false;
+            quote.isPhase2Disabled = false;
+            quote.isEarliestDateDisabled = true;
+        } else if (newValue === 'No') {
+            quote.isPhase1Disabled = true;
+            quote.isPhase2Disabled = true;
+            quote.isEarliestDateDisabled = false;
+        } else {
+
+            quote.isPhase1Disabled = true;
+            quote.isPhase2Disabled = true;
+            quote.isEarliestDateDisabled = true;
+        }
+
+        this.dynamicTables = [...this.dynamicTables];
+
+
+        console.log('Updated Dynamic Tables:', JSON.stringify(this.dynamicTables));
+    }
+
+
+    comboboxOptions = [
+        { label: 'Yes', value: 'Yes' },
+        { label: 'No', value: 'No' }
+    ];
+
+    handleInputChange(event) {
+        const fieldName = event.target.name;
+        const value = event.target.value;
+        const tableIndex = event.target.dataset.tableIndex;
+        const quoteIndex = event.target.dataset.quoteIndex;
+        console.log(tableIndex);
+        console.log(quoteIndex)
+        console.log(value);
+
+        this.dynamicTables[tableIndex].quotes[quoteIndex][fieldName] = value;
+
+        this.dynamicTables = [...this.dynamicTables];
+
+        console.log(`Updated ${fieldName} for Quote Index ${quoteIndex} in Table Index ${tableIndex}:`, value);
+
+    }
+
+    handleSaveTable(event) {
+        const tableIndex = event.target.dataset.tableIndex;
+
+        const selectedTable = this.dynamicTables[tableIndex];
+
+        if (!selectedTable || !selectedTable.quotes.length) {
+            this.dispatchEvent(
+                new ShowToastEvent({
+                    title: 'Error',
+                    message: 'No data available in this table to save.',
+                    variant: 'error'
+                })
+            );
+            return;
+        }
+
+
+        const dataToSave = selectedTable.quotes.map(quote => ({
+            FunctionalGroupSelection__c: selectedTable.groupId,
+            PartNumber__c: quote.pn || null,
+            Quote__c: quote.Id,
+            Description__c: quote.Description,
+            Price__c: isNaN(parseFloat(quote.price)) ? null : parseFloat(quote.price),
+            Effort_in_Hours__c: isNaN(parseFloat(quote.EffortHours)) ? null : parseFloat(quote.EffortHours),
+            Cost__c: isNaN(parseFloat(quote.Cost)) ? null : parseFloat(quote.Cost),
+            ChargeMethod__c: quote.ChargeMethod,
+            ProposalManagementComments__c: quote.PMComments,
+            CanLeadTimebesupported__c: quote.leadTimeSupported,
+            Lead_Phase_I_Date__c: quote.Phase1Date,
+            Lead_Phase_II_Date__c: quote.phase2Date ? quote.phase2Date.split('T')[0] : null,
+            DeliveryDate__c: quote.earliestDate ? quote.earliestDate.split('T')[0] : null,
+            Phase_I_Information__c: quote.phase1Information,
+            Phase_II_Information__c: quote.phase2Information,
+            Project_Management_Comment__c: quote.ProjectManagementComments,
+            Support_Request__c: this.recordId,
+            Opportunity__c: quote.Opportunity,
+            Functional_Group_Comments__c: quote.FunctionalGroupComments
+        }));
+
+
+        console.log('Payload to Apex:', JSON.stringify(dataToSave));
+        saveDynamicTables({ functionalResponses: dataToSave })
+            .then(() => {
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Success',
+                        message: `Table "${selectedTable.groupName}" saved successfully!`,
+                        variant: 'success'
+                    })
+                );
+                this.dynamicTables = this.dynamicTables.filter((_, index) => index !== parseInt(tableIndex, 10));
+                this.refreshFunctionalResponses();
+
+            })
+            .catch(error => {
+                console.error(`Error saving table "${selectedTable.groupName}":`, error);
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Error Saving Table',
+                        message: error.body.message,
+                        variant: 'error'
+                    })
+                );
+            });
+    }
+
+
+    handleCancelTable(event) {
+        const tableIndex = event.target.dataset.tableIndex;
+
+
+        const indexToRemove = parseInt(tableIndex, 10);
+
+
+        this.dynamicTables = this.dynamicTables.filter((_, index) => index !== indexToRemove);
+
+        console.log(`Removed table at index ${indexToRemove}`);
+    }
+
+    // @wire(getFunctionalResponses, { supportRequestId: '$recordId' })
+    // wiredFunctionalResponses(result) {
+    //      this.wiredFunctionalResponsesResult = result;
+    //      const { data, error } = result;
+
+    //      if (data) {
+
+    //          this.savedResponseTables = this.processSavedTables(data);
+
+
+    //          const status1 = this.functionalGroupsSelectors.find(group => group.SupportRequestStatus)?.SupportRequestStatus;
+
+    //          let statusBool = status1 == 'Prepare for Quote Launch' ? true : false;
+
+    //          // if(!statusBool){
+    //          //      this.isGenerateTableDisabled = true;
+    //          // }
+
+    //          if(this.savedResponseTables.length > 0 && statusBool)
+    //              this.quoteLaunch = false;
+
+    //          if(this.supportRequestStatusList.includes(status1)){
+
+    //              //this.isTeamsVisible = true;
+    //              this.filterQuotesForResponses();
+
+    //          }
+
+    //          this.error = undefined;
+    //      } else if (error) {
+    //          this.error = error;
+    //          this.savedResponseTables = [];
+    //          this.dispatchEvent(
+    //              new ShowToastEvent({
+    //                  title: 'Error',
+    //                  message: 'Failed to load saved tables: ' + error.body.message,
+    //                  variant: 'error',
+    //              })
+    //          );
+    //      }
+    // }
+
+
+    loadFunctionalResponses() {
+        getFunctionalResponses({ supportRequestId: this.recordId })
+            .then(data => {
+
+                this.savedResponseTables = this.processSavedTables(data);
+                
+                // Update groups for recall after loading responses
+                this.recallFunctionalGroups = this.functionalGroupsSelectors.filter(group => {
+                    const groupResponses = data.filter(r => r.functionalGroupName === group.FunctionalGroupName);
+                    // Only show groups that have *at least one* in-progress or completed response.
+                    return groupResponses.some(r => r.status === 'In-Progress' || r.status === 'Completed');
+                }).map(group => ({
+                    ...group,
+                    FunctionalGroupName: group.FunctionalGroupName,
+                    ResponsibleIndividual: group.ResponsibleIndividual,
+                    SupportRequestStatus: this.getGroupStatus(group.FunctionalGroupName), // Determine status for display
+                    isSelected: false 
+                }));
+
+
+                const status1 = this.functionalGroupsSelectors.find(group => group.SupportRequestStatus)?.SupportRequestStatus;
+                let statusBool = (status1 === 'Prepare for Quote Launch');
+
+                if (this.savedResponseTables.length > 0 && statusBool) {
+                    this.quoteLaunch = false;
+                }
+
+                if (this.supportRequestStatusList.includes(status1)) {
+                    this.filterQuotesForResponses();
+                }
+
+                this.error = undefined;
+            })
+            .catch(error => {
+                this.error = error;
+                this.savedResponseTables = [];
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Error',
+                        message: 'Failed to load saved tables: ' + error.body.message,
+                        variant: 'error',
+                    })
+                );
+            });
+    }
+
+    getGroupStatus(groupName) {
+        const table = this.savedResponseTables.find(t => t.groupName === groupName);
+        if (!table || !table.quotes.length) return 'N/A';
+
+        // Check the status of the related Functional Responses
+        const statuses = table.quotes.map(q => q.Status);
+        
+        if (statuses.every(status => status === 'Completed')) {
+            return 'Completed';
+        } else if (statuses.some(status => status === 'In-Progress')) {
+            return 'In-Progress';
+        } else {
+            return 'Ready to Submit';
+        }
+    }
+
+
+    refreshFunctionalResponses() {
+        refreshApex(this.wiredFunctionalResponsesResult)
+            .then(() => {
+                console.log('Functional Responses refreshed...');
+            })
+            .catch((error) => {
+                console.error('Error refreshing functional responses:', error);
+
+            });
+    }
+
+
+    processSavedTables(data) {
+
+        const groupedData = {};
+
+        data.forEach((record) => {
+            console.log('userId :' + this.loggedInUserId + ' responsible :' + record.responsibleIndividual + ' userIdentification ' + this.userIdentification + 'Additional Assignee ' + record.additionalAssigneeId);
+
+
+            if (!groupedData[record.functionalGroupName]) {
+                groupedData[record.functionalGroupName] = {
+                    groupName: record.functionalGroupName,
+                    hasExtraFields: this.teamsWithExtraFields.includes(record.functionalGroupName),
+                    isProjectManagement: this.projectManagementTeams.includes(record.functionalGroupName),
+                    quotes: [],
+                    isEditable: !(record.responsibleIndividual == this.loggedInUserId || this.profileName == 'System Administrator'),
+
+                    disableFields: !(record.responsibleIndividual == this.loggedInUserId || this.userIdentification == 'Proposal Management Team' || record.additionalAssigneeId == this.loggedInUserId)
+
+                };
+            }
+
+            const leadTimeSupported = record.canLeadTimeBeSupported;
+
+            groupedData[record.functionalGroupName].quotes.push({
+                Id: record.id,
+                Name: record.quoteName,
+                PN: record.partNumber,
+                Description: record.description,
+                EffortHours: record.effortInHours,
+                Cost: record.cost,
+                Price: record.price,
+                ChargeMethod: record.chargeMethod,
+                PMComments: record.proposalManagementComments,
+                ProjectManagementComments: record.projectManagementComments,
+                LeadTimeSupported: record.canLeadTimeBeSupported,
+                Phase1Date: record.leadPhaseIDate,
+                Phase2Date: record.leadPhaseIIDate,
+                EarliestDate: record.deliveryDate,
+                Phase1Information: record.phaseIInformation,
+                Phase2Information: record.phaseIIInformation,
+                OpportunityOwner: record.opportunityOwnerId,
+                OpportunityEmail: record.opportunityEmail,
+                FunctionalGroupComments: record.functionalGroupComments,
+                Status: record.status, // Added Status Field
+
+                isPhase1Disabled: leadTimeSupported !== 'Yes',
+                isPhase2Disabled: leadTimeSupported !== 'Yes',
+                isEarliestDateDisabled: leadTimeSupported === 'Yes'
+            });
+        });
+        console.log(this.loggedInUserId);
+        return Object.values(groupedData);
+    }
+
+    handleSavedResponseChange(event) {
+
+        const tableIndex = event.target.dataset.tableIndex;
+        const quoteIndex = event.target.dataset.quoteIndex;
+        const fieldName = event.target.name;
+        const value = event.target.value;
+
+
+        this.savedResponseTables[tableIndex].quotes[quoteIndex][fieldName] = value;
+
+        this.savedResponseTables = [...this.savedResponseTables];
+        console.log(`Field "${fieldName}" updated for Quote Index ${quoteIndex} in Table Index ${tableIndex}: ${value}`);
+
+        const newValue = event.detail.value;
+        console.log('Lead Time Change:', { tableIndex, quoteIndex, newValue });
+
+        const quote = this.savedResponseTables[tableIndex].quotes[quoteIndex];
+        quote.leadTimeSupported = newValue;
+
+        if (newValue === 'Yes') {
+            quote.isPhase1Disabled = false;
+            quote.isPhase2Disabled = false;
+            quote.isEarliestDateDisabled = true;
+        } else if (newValue === 'No') {
+            quote.isPhase1Disabled = true;
+            quote.isPhase2Disabled = true;
+            quote.isEarliestDateDisabled = false;
+        }
+
+        this.savedResponseTables = [...this.savedResponseTables];
+
+        console.log('Updated Saved Response Tables:', JSON.stringify(this.savedResponseTables));
+    }
+
+    handleSaveUpdatedResponses(event) {
+        const tableIndex = event.target.dataset.tableIndex;
+        const table = this.savedResponseTables[tableIndex];
+
+        const recordsToUpdate = table.quotes.map(quote => ({
+            Id: quote.Id,
+            PartNumber__c: quote.PN || null,
+            Description__c: quote.Description || null,
+            Effort_in_Hours__c: quote.EffortHours || null,
+            Cost__c: quote.Cost || null,
+            Price__c: quote.Price || null,
+            ChargeMethod__c: quote.ChargeMethod || null,
+            ProposalManagementComments__c: quote.PMComments || null,
+            CanLeadTimebesupported__c: quote.LeadTimeSupported || null,
+            Lead_Phase_I_Date__c: quote.Phase1Date || null,
+            Lead_Phase_II_Date__c: quote.Phase2Date || null,
+            DeliveryDate__c: quote.EarliestDate || null,
+            Phase_I_Information__c: quote.Phase1Information || null,
+            Phase_II_Information__c: quote.Phase2Information || null,
+            Project_Management_Comment__c: quote.ProjectManagementComments || null,
+            Functional_Group_Comments__c: quote.FunctionalGroupComments || null
+        }));
+
+        updateDynamicTables({ functionalResponses: recordsToUpdate })
+            .then(() => {
+
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Success',
+                        message: 'All changes saved successfully!',
+                        variant: 'success'
+                    })
+                );
+                this.refreshFunctionalResponses();
+            })
+            .catch(error => {
+                console.error('Error saving changes:', error);
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Error',
+                        message: 'Failed to save changes: ' + error.body.message,
+                        variant: 'error'
+                    })
+                );
+            });
+    }
+    handleRemoveQuote(event) {
+        const tableIndex = event.target.dataset.tableIndex;
+        const quoteIndex = event.target.dataset.quoteIndex;
+        const table = this.savedResponseTables[tableIndex];
+        const quote = table.quotes[quoteIndex];
+
+        deleteFunctionalResponse({ functionalResponseId: quote.Id })
+            .then(() => {
+
+                this.savedResponseTables[tableIndex].quotes.splice(quoteIndex, 1);
+
+                this.savedResponseTables = [...this.savedResponseTables];
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Success',
+                        message: 'Quote removed successfully.',
+                        variant: 'success'
+                    })
+                );
+            })
+            .catch((error) => {
+                console.error('Error deleting quote:', error);
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Error',
+                        message: `Failed to remove quote: ${error.body.message}`,
+                        variant: 'error'
+                    })
+                );
+            });
+    }
+
+
+    handleSubmitResponses(event) {
+        this.handleSaveUpdatedResponses(event);
+        const tableIndex = event.target.dataset.tableIndex;
+        const table = this.savedResponseTables[tableIndex];
+
+        const recordsToUpdate = table.quotes
+            .filter((quote) => quote.Id)
+            .map((quote) => ({
+                Id: quote.Id,
+                Status__c: 'Completed',
+            }));
+
+        if (recordsToUpdate.length === 0) {
+            this.dispatchEvent(
+                new ShowToastEvent({
+                    title: 'Error',
+                    message: 'No valid records to submit.',
+                    variant: 'error',
+                })
+            );
+            return;
+        }
+
+        updateDynamicTables({ functionalResponses: recordsToUpdate })
+            .then(() => {
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Success',
+                        message: 'All responses submitted successfully!',
+                        variant: 'success',
+                    })
+                );
+                this.refreshFunctionalResponses();
+                const associatedGroup = this.functionalGroupsSelectors.find(
+                    (group) => group.FunctionalGroupName === table.groupName
+                );
+
+                if (associatedGroup) {
+                    const recipients = [
+                        ...(associatedGroup.AdditionalRecipients ? associatedGroup.AdditionalRecipients.split(',') : []),
+                        ...(associatedGroup.ResponsibleIndividualEmail ? [associatedGroup.ResponsibleIndividualEmail] : []),
+                        ...(associatedGroup.DistributionList ? associatedGroup.DistributionList.split(',') : [])
+                    ];
+
+                    console.log('Recipients for email:', recipients); // Debug recipients list
+
+                    if (recipients.length === 0) {
+                        console.warn(`No recipients found for group: ${table.groupName}`);
+                        return;
+                    }
+
+                    const quotesDetails = table.quotes
+                        .map((quote) => `
+                        <li>
+                            <strong>Quote Number:</strong> ${quote.Name}<br>
+                            <strong>Description:</strong> ${quote.Description || 'N/A'}
+                        </li>
+                    `)
+                        .join('');
+
+                    const emailBody = `
+                        <p>Hello Team,</p>
+                        <p>Please note all quotes have been completed for the Support Request: <strong>${this.recordName}</strong>.</p>
+                        <p>Please review the details below:</p>
+                        <ul>
+                            ${quotesDetails}
+                        </ul>
+                        <p><strong>Support Request:</strong> <a href="https://panacorp--devr5.sandbox.lightning.force.com/lightning/r/L2I_Support_Request__c/${this.recordId}/view">${this.recordName}</a></p>
+                        <p>Regards,</p>
+                        <p>Salesforce Admin Team</p>
+                    `;
+
+                    // Assuming sendEmailsToRecipients is correctly imported (currently commented out)
+                    // sendEmailsToRecipients({
+                    //     emailAddresses: recipients,
+                    //     subject: `Notification for Group: ${table.groupName}`,
+                    //     body: emailBody,
+                    // })
+                    //     .then(() => {
+                    //         this.dispatchEvent(
+                    //             new ShowToastEvent({
+                    //                 title: 'Success',
+                    //                 message: `Notification email sent to ${associatedGroup.ResponsibleIndividual} successfully!`,
+                    //                 variant: 'success',
+                    //             })
+                    //         );
+                    //     })
+                    //     .catch((error) => {
+                    //         console.error('Error sending group notification email:', error);
+                    //         this.dispatchEvent(
+                    //             new ShowToastEvent({
+                    //                 title: 'Error',
+                    //                 message: `Failed to send group notification email: ${error.body.message}`,
+                    //                 variant: 'error',
+                    //             })
+                    //         );
+                    //     });
+                } else {
+                    console.warn(`No associated group found for group: ${table.groupName}`);
+                    this.dispatchEvent(
+                        new ShowToastEvent({
+                            title: 'Error',
+                            message: `No email found for Responsible Individual in group ${table.groupName}.`,
+                            variant: 'error',
+                        })
+                    );
+                }
+            })
+            .catch((error) => {
+                console.error('Error submitting responses:', error);
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Error',
+                        message: 'Failed to submit responses: ' + error.body.message,
+                        variant: 'error',
+                    })
+                );
+            });
+
+
+    }
+
+    filterQuotesForResponses() {
+
+        const responseQuoteNames = this.savedResponseTables.flatMap((table) =>
+            table.quotes.map((quote) => quote.Name)
+        );
+
+        console.log('responseQuoteNames:', responseQuoteNames);
+        console.log('dealQuotes:', this.dealQuotes);
+
+        if (!this.dealQuotes || this.dealQuotes.length === 0) {
+            console.warn('dealQuotes is empty or undefined.');
+            this.savedResponseQuotes = [];
+            this.updatePaginatedSavedResponseQuotes();
+            return;
+        }
+
+        if (!responseQuoteNames || responseQuoteNames.length === 0) {
+            console.warn('No response quote names found.');
+            this.savedResponseQuotes = [];
+            this.updatePaginatedSavedResponseQuotes();
+            return;
+
+        }
+
+        this.savedResponseQuotes = this.dealQuotes.filter((quote) =>
+            responseQuoteNames.includes(quote.Name)
+        );
+
+        console.log('savedResponseQuotes:', this.savedResponseQuotes);
+        this.updatePaginatedSavedResponseQuotes();
+    }
+
+    updatePaginatedSavedResponseQuotes() {
+        const start = (this.currentPage - 1) * this.pageSize;
+        const end = start + this.pageSize;
+        this.paginatedSavedResponseQuotes = this.savedResponseQuotes.slice(start, end);
+        console.log('Paginated savedResponseQuotes:', this.paginatedSavedResponseQuotes);
+    }
+
+
+    handleNextPage() {
+        if (this.currentPage < Math.ceil(this.savedResponseQuotes.length / this.pageSize)) {
+            this.currentPage++;
+            this.updatePaginatedSavedResponseQuotes();
+        }
+    }
+
+    handlePreviousPage() {
+        if (this.currentPage > 1) {
+            this.currentPage--;
+            this.updatePaginatedSavedResponseQuotes();
+        }
+    }
+
+
+    handleCloneQuoteBeforeSave(event) {
+        const tableIndex = event.target.dataset.tableIndex;
+        const quoteIndex = event.target.dataset.quoteIndex;
+
+        const selectedTable = this.dynamicTables[tableIndex];
+        const selectedQuote = selectedTable.quotes[quoteIndex];
+
+        const clonedQuote = {
+            ...selectedQuote,
+        };
+
+        selectedTable.quotes.splice(quoteIndex + 1, 0, clonedQuote);
+
+        this.dynamicTables = [...this.dynamicTables];
+
+        console.log(`Cloned Quote added to Table Index ${tableIndex}:`, clonedQuote);
+    }
+
+
+
+    handleCloneQuote(event) {
+        this.cloneTableIndex = event.target.dataset.tableIndex;
+        this.cloneQuoteIndex = event.target.dataset.quoteIndex;
+        this.isCloneModalOpen = true;
+    }
+
+    closeCloneModal() {
+        this.isCloneModalOpen = false;
+        this.cloneOptionSelected = '';
+    }
+
+    handleCloneOptionChange(event) {
+        this.cloneOptionSelected = event.detail.value;
+    }
+
+
+    confirmClone() {
+        if (this.cloneOptionSelected === 'yes') {
+            const tableIndex = this.cloneTableIndex;
+            const quoteIndex = this.cloneQuoteIndex;
+
+            const selectedTable = this.savedResponseTables[tableIndex];
+            const selectedQuote = selectedTable.quotes[quoteIndex];
+
+            cloneFunctionalResponse({ functionalResponseId: selectedQuote.Id })
+                .then((clonedQuote) => {
+                    const newQuote = {
+                        ...clonedQuote,
+                    };
+                    this.savedResponseTables[tableIndex].quotes.push(newQuote);
+                    this.savedResponseTables = [...this.savedResponseTables];
+
+                    this.dispatchEvent(
+                        new ShowToastEvent({
+                            title: 'Success',
+                            message: 'Quote cloned successfully!',
+                            variant: 'success',
+                        })
+                    );
+                    this.refreshFunctionalResponses();
+                })
+                .catch((error) => {
+                    console.error('Error cloning quote:', error);
+                    this.dispatchEvent(
+                        new ShowToastEvent({
+                            title: 'Error',
+                            message: `Failed to clone quote: ${error.body.message}`,
+                            variant: 'error',
+                        })
+                    );
+                });
+        }
+
+        this.closeCloneModal();
+    }
+
+
+    handleQuoteLaunch() {
+
+        const fields = {
+            Id: this.recordId,
+            Status__c: 'Quotation in Progress'
+        };
+
+        const recordInput = { fields };
+
+        const updateStatusPromise = updateRecord(recordInput)
+            .then(() => {
+                console.log('Support Request status updated to Quotation in Progress');
+            })
+            .catch(error => {
+
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Error',
+                        message: `Failed to update Support Request status: ${error.body.message}`,
+                        variant: 'error',
+                    })
+                );
+                throw error;
+            });
+
+        const updateSubmissionDatePromises = this.savedResponseTables.flatMap(table =>
+            table.quotes.map(quote => {
+                const currentDate = new Date();
+                const localDate = new Date(currentDate.getTime() - currentDate.getTimezoneOffset() * 60000)
+                    .toISOString()
+                    .split('T')[0];
+
+
+                const updateFields = {
+                    Id: quote.Id,
+                    //Submission_Start_Date__c: new Date().toISOString().split('T')[0],
+                    Submission_Start_Date__c: localDate,
+                    Status__c: 'In-Progress'
+                };
+                return updateRecord({ fields: updateFields });
+            })
+        );
+
+        Promise.all([updateStatusPromise, ...updateSubmissionDatePromises])
+            .then(() => {
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Success',
+                        message: 'Emails sent successfully, and Support Request status updated!',
+                        variant: 'success',
+                    })
+                );
+
+                location.reload(true);
+            })
+            .catch(error => {
+                console.error('Error:', error);
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Error',
+                        message: `Failed to complete the operation: ${error.body.message}`,
+                        variant: 'error',
+                    })
+                );
+            });
+    }
+
+
+    // New Recall Logic Implementation
+
+    handleRecallQuote() {
+        // Filter functional groups that have been 'launched' (i.e., have saved responses that are not 'Prepare for Quote Launch')
+        const recallableGroups = this.functionalGroupsSelectors.filter(group => {
+            return this.savedResponseTables.some(table => {
+                // Check if the current functional group name is present in the saved response tables
+                if (table.groupName === group.FunctionalGroupName) {
+                    // Check if any of the associated quotes have a status other than the initial state
+                    return table.quotes.some(quote => 
+                        quote.Status === 'Completed' || quote.Status === 'In-Progress'
+                    );
+                }
+                return false;
+            });
+        }).map(group => ({
+            ...group,
+            Id: group.Id, // Functional_Group_Selection__c ID
+            FunctionalGroupName: group.FunctionalGroupName,
+            ResponsibleIndividual: group.ResponsibleIndividual,
+            isSelected: false,
+            // Get the current overall status for display in the modal
+            SupportRequestStatus: this.getGroupStatus(group.FunctionalGroupName) 
+        }));
+
+        if (recallableGroups.length === 0) {
+            this.dispatchEvent(
+                new ShowToastEvent({
+                    title: 'Info',
+                    message: 'No active functional group responses found to recall.',
+                    variant: 'info'
+                })
+            );
+            return;
+        }
+
+        this.recallFunctionalGroups = recallableGroups;
+        this.selectedGroupsToRecall = []; // Reset selections
+        this.isRecallSelectionModalOpen = true;
+    }
+
+    closeRecallSelectionModal() {
+        this.isRecallSelectionModalOpen = false;
+        this.selectedGroupsToRecall = [];
+    }
+
+    handleRecallGroupSelection(event) {
+        this.selectedGroupsToRecall = event.detail.selectedRows.map(row => row.Id);
+        console.log('Selected Groups to Recall IDs:', this.selectedGroupsToRecall);
+    }
+
+    confirmRecall() {
+        if (this.selectedGroupsToRecall.length === 0) {
+            this.dispatchEvent(
+                new ShowToastEvent({
+                    title: 'Error',
+                    message: 'Please select at least one Functional Group to recall.',
+                    variant: 'error'
+                })
+            );
+            return;
+        }
+
+        const selectedGroupNames = this.recallFunctionalGroups
+            .filter(group => this.selectedGroupsToRecall.includes(group.Id))
+            .map(group => group.FunctionalGroupName);
+
+        const groupQuoteIds = this.savedResponseTables
+            .filter(table => selectedGroupNames.includes(table.groupName))
+            .flatMap(table => table.quotes.map(quote => quote.Id));
+
+        console.log('Group Quote IDs to recall:', groupQuoteIds);
+
+        // 1. Update the Support Request Status to 'Prepare for Quote Launch'
+        const srUpdateFields = {
+            Id: this.recordId,
+            Status__c: 'Prepare for Quote Launch'
+        };
+
+        const srUpdatePromise = updateRecord({ fields: srUpdateFields });
+
+        // 2. Update the Functional Response records Status to 'In-Progress'
+        const frUpdates = groupQuoteIds.map(quoteId => ({
+            Id: quoteId,
+            Status__c: 'In-Progress'
+        }));
+
+        // Call the new Apex method to update the Functional Responses
+        const frUpdatePromise = updateDynamicTables({ functionalResponses: frUpdates });
+
+        Promise.all([srUpdatePromise, frUpdatePromise])
+            .then(() => {
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Success',
+                        message: `Selected Functional Groups recalled successfully. Support Request status updated to 'Prepare for Quote Launch'.`,
+                        variant: 'success',
+                    })
+                );
+
+                this.closeRecallSelectionModal();
+                // This will trigger the wired service reload
+                return refreshApex(this.wiredSupportRequest);
+            })
+            .then(() => {
+                // Wait for wire to finish, then reload for full UI refresh
+                location.reload(true);
+            })
+            .catch(error => {
+                console.error('Error recalling Functional Groups:', error);
+                this.dispatchEvent(
+                    new ShowToastEvent({
+                        title: 'Error',
+                        message: `Failed to recall groups: ${error.body.message}`,
+                        variant: 'error',
+                    })
+                );
+            });
+    }
+
+    // End New Recall Logic Implementation
+    // ... (rest of the existing flow, reminder, and notify handlers)
+
+    handleGroupReminder(event) {
+        const tableIndex = event.target.dataset.tableIndex;
+        const selectedTable = this.savedResponseTables[tableIndex];
+
+        const associatedGroup = this.functionalGroupsSelectors.find(
+            group => group.FunctionalGroupName === selectedTable.groupName
+        );
+
+        if (associatedGroup && (associatedGroup.ResponsibleIndividualEmail || associatedGroup.AdditionalRecipients)) {
+
+            const recipients = [
+                ...(associatedGroup.AdditionalRecipients ? associatedGroup.AdditionalRecipients.split(',') : []), //(Added for Testing purpose)
+                ...(associatedGroup.ResponsibleIndividualEmail ? [associatedGroup.ResponsibleIndividualEmail] : []), //actual Person to sent
+                ...(associatedGroup.DistributionList ? associatedGroup.DistributionList.split(',') : [])
+
+            ];
+            console.log(recipients);
+            this.flowParams = [{
+                name: 'SupportRequestId',
+                type: 'String',
+                value: this.recordId
+            },
+            {
+                name: 'receipientEmailsList',
+                type: 'String',
+                value: recipients
+            },
+            // {
+            //     name:'receipientIds',
+            //     type:'String',
+            //     value:userIds
+            // },
+            {
+                name: 'actionType',
+                type: 'String',
+                value: 'Reminder'
+            }];
+            console.log('flows running');
+            this.renderFlow = true;
+            console.log('Flow parameters set:', JSON.stringify(this.flowParams));
+
+        } else {
+            this.dispatchEvent(
+                new ShowToastEvent({
+                    title: 'Error',
+                    message: `No email found for Responsible Individual in group ${selectedTable.groupName}.`,
+                    variant: 'error'
+                })
+            );
+        }
+    }
+
+    handleNotify(event) {
+        const tableIndex = event.target.dataset.tableIndex;
+        const quoteIndex = event.target.dataset.quoteIndex;
+
+        const selectedTable = this.savedResponseTables[tableIndex];
+        const selectedQuote = selectedTable.quotes[quoteIndex];
+
+        const associatedGroup = this.functionalGroupsSelectors.find(
+            group => group.FunctionalGroupName === selectedTable.groupName
+        );
+
+        if (associatedGroup && (associatedGroup.ResponsibleIndividualEmail || associatedGroup.AdditionalRecipients)) {
+            console.log(associatedGroup.ResponsibleIndividualEmail + ':' + associatedGroup.ResponsibleIndividual);
+            const recipients = [
+                ...(associatedGroup.AdditionalRecipients ? associatedGroup.AdditionalRecipients.split(',') : []),//(Added for Testing purpose)
+                ...(associatedGroup.ResponsibleIndividualEmail ? [associatedGroup.ResponsibleIndividualEmail] : []), //actual Person to sent
+                ...(associatedGroup.DistributionList ? associatedGroup.DistributionList.split(',') : [])
+
+            ];
+            console.log(recipients);
+            this.flowParams = [{
+                name: 'SupportRequestId',
+                type: 'String',
+                value: this.recordId
+            },
+            {
+                name: 'receipientEmailsList',
+                type: 'String',
+                value: recipients
+            },
+            {
+                name: 'actionType',
+                type: 'String',
+                value: 'Notify'
+            }];
+            console.log('flows running');
+            this.renderFlow = true;
+            console.log('Flow parameters set:', JSON.stringify(this.flowParams));
+
+
+        } else {
+            this.dispatchEvent(
+                new ShowToastEvent({
+                    title: 'Error',
+                    message: 'No responsible person email found for this functional team.',
+                    variant: 'error'
+                })
+            );
+        }
+    }
+
+
+
+    handleStatusChange(event) {
+        if (event.detail.status === 'FINISHED' || event.detail.status === 'FINISHED_SCREEN') {
+
+
+            this.dispatchEvent(
+                new ShowToastEvent({
+                    title: 'Success',
+                    message: 'Reminder Sent successfully!',
+                    variant: 'success',
+                    mode: 'dismissable'
+                })
+            );
+
+            this.renderFlow = false;
+
+        }
+    }
+}
+
+
+
+
+
+html
+
+
+
+<template>
+
+
+    <lightning-card>
+        <lightning-accordion allow-multiple-sections-open>
+            <lightning-accordion-section name="execSummary" label="Executive Summary (Proposal Management Use Only)">
+                <div class="executive-summary" lwc:dom="manual" data-id="richTextContainer"></div>
+                <div style="overflow-x: auto;">
+                    <table border="1" cellpadding="6" cellspacing="0" class="email-table"
+                        style="border-collapse:collapse; width:auto; font-family: Arial, sans-serif; font-size: 14px;">
+                        <thead style="background-color:#dbe5f1 !important; font-weight:bold !important;">
+                            <tr>
+                                <th>Deal</th>
+                                <th>Parent Opp</th>
+                                <th>Sales Opp# &amp; SF Link</th>
+                                <th>Aircraft Type</th>
+                                <th>System Type</th>
+                                <th>Install Type</th>
+                                <th>Ant Award Date</th>
+                                <th>Install Date</th>
+                                <th>Head-End Date</th>
+                                <th>Seat-End Date</th>
+                                <th>Firm Aircraft Qty</th>
+                                <th>Win Probability</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            <template for:each={srQuotesData} for:item="quote">
+                                <tr key={quote.Id}>
+                                    <td>{quote.Deal_Opportunity__r.L2I_Opportunity_Number__c}</td>
+                                    <td>
+                                        <a href={quote.dealOpportunityUrl} target="_blank">
+                                            {quote.Deal_Opportunity__r.Name}
+                                        </a>
+                                    </td>
+
+                                    <td>
+                                        <a href={quote.opportunityUrl} target="_blank">
+                                            {quote.Sales_Opportunity__r.Name}
+                                        </a>
+                                    </td>
+                                    <td>{quote.Aircraft_Type__c}</td>
+                                    <td>{quote.Primary_System_Type__c}</td>
+                                    <td>{quote.Fit_Type__c}</td>
+                                    <td>{quote.Anticipated_Award_Date_Dynamic__c}</td>
+                                    <td>{quote.Sales_Opportunity__r.L2I_Install_Date__c}</td>
+                                    <td>{quote.Head_End_Delivery_Date_Lookup__c}</td>
+                                    <td>{quote.Seat_End_Delivery_Date_s_Lookup__c}</td>
+                                    <td>{quote.Aircraft_Quantity__c}</td>
+                                    <td>{quote.P3_Win_Probability__c}</td>
+                                </tr>
+                            </template>
+                        </tbody>
+                    </table>
+                </div>
+            </lightning-accordion-section>
+        </lightning-accordion>
+    </lightning-card>
+
+
+    <lightning-card>
+        <div class="slds-m-around_medium">
+            <p style="color:red">NOTE : Quote Launch can only be done after functional groups are configured.</p>
+        </div>
+        <div class="slds-grid slds-m-around_medium">
+            <div class="slds-col">
+                <lightning-button label="Add/Edit Applicable Functional Teams" onclick={handleOpenModal} variant="brand"
+                    disabled={isAddEditFunctionalTeamDisabled}></lightning-button>
+            </div>
+
+            <div class="slds-col slds-grid slds-grid_align-end">
+                <lightning-button label="Quote Launch" variant="brand" class="slds-m-right_small"
+                    disabled={isQuoteLaunchButtonDisabled} onclick={handleQuoteLaunch}></lightning-button>
+                <lightning-button label="Recall Quote Launch" variant="brand" disabled={isRecallButtonDisabled}
+                    onclick={handleRecallQuote}></lightning-button>
+                <lightning-flow if:true={renderFlow} flow-api-name='W_5716_Recall_and_Reminder_Notifications'
+                    flow-input-variables={flowParams} onstatuschange={handleStatusChange}>
+                </lightning-flow>
+            </div>
+
+        </div>
+
+
+        <template if:true={isModalOpen}>
+            <section role="dialog" class="slds-modal slds-fade-in-open slds-modal_medium">
+                <div class="slds-modal__container">
+                    <header class="slds-modal__header">
+                        <h2 class="slds-text-heading_medium">
+                            Select Functional Teams
+                        </h2>
+                        <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse"
+                            title="Close" onclick={handleCloseModal}>
+                            <lightning-icon icon-name="utility:close" alternative-text="close" variant="inverse"></lightning-icon>
+                        </button>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_large">
+                        <table class="slds-table slds-table_bordered slds-table_cell-buffer">
+                            <thead>
+                                <tr>
+                                    <th>Select</th>
+                                    <th>Name</th>
+                                    <th>Responsible Individual</th>
+                                    <th>Distribution List</th>
+                                </tr>
+                            </thead>
+                            <tbody>
+                                <template for:each={records} for:item="record">
+                                    <tr key={record.Id}>
+                                        <td>
+                                            <lightning-input type="checkbox" data-id={record.Id}
+                                                onchange={handleCheckboxChange} checked={record.isSelected}>
+                                            </lightning-input>
+                                        </td>
+                                        <td>{record.FunctionalGroupName}</td>
+                                        <td>{record.ResponsibleIndividualName}</td>
+                                        <td>{record.DistributionList}</td>
+                                    </tr>
+                                </template>
+                            </tbody>
+                        </table>
+                    </div>
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Cancel" onclick={handleCloseModal}></lightning-button>
+                        <lightning-button label="Save" variant="brand" onclick={handleSave}></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+
+        <template if:true={isModalOpen2}>
+            <section role="dialog" class="slds-modal slds-fade-in-open slds-modal_medium">
+                <div class="slds-modal__container">
+                    <header class="slds-modal__header">
+                        <h2 class="slds-text-heading_medium">
+                            Additional Recipients - {selectedGroupName}
+                        </h2>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_large">
+                        <div
+                            class="lookup-bar slds-grid slds-grid_vertical-align-center slds-wrap slds-p-bottom_small">
+                            <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
+                                <c-datatable-multi-lookup onusersselected={handleUsersSelected}>
+                                </c-datatable-multi-lookup>
+                            </div>
+                            <div
+                                class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-align_absolute-center">
+                                <lightning-button class="button" label="Add Users" variant="brand"
+                                    onclick={handleAddRecipients}>
+                                </lightning-button>
+                            </div>
+                        </div>
+                        <lightning-card class="entire-datatable">
+
+                            <div class="recipients-table">
+                                <div class="recipients-scroll">
+                                    <lightning-datatable key-field="recipientId" data={selectedRecipients}
+                                        columns={recipientColumns} hide-checkbox-column
+                                        onrowaction={handleRecipientRowAction} class="compact-datatable">
+                                    </lightning-datatable>
+                                </div>
+                            </div>
+
+                        </lightning-card>
+                    </div>
+
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Close" onclick={closeModal}></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+
+
+        <template if:true={isRecallSelectionModalOpen}>
+            <section role="dialog" tabindex="-1" aria-modal="true" class="slds-modal slds-fade-in-open slds-modal_medium">
+                <div class="slds-modal__container">
+                    <header class="slds-modal__header">
+                        <h2 class="slds-text-heading_medium slds-hyphenate">Select Functional Teams to Recall</h2>
+                        <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse"
+                            title="Close" onclick={closeRecallSelectionModal}>
+                            <lightning-icon icon-name="utility:close" alternative-text="Close" variant="inverse"></lightning-icon>
+                        </button>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_medium">
+                        <p class="slds-m-bottom_medium">Select the teams whose responses you need to recall to 'In-Progress' status for re-submission.</p>
+                        <lightning-datatable
+                            key-field="Id"
+                            data={recallFunctionalGroups}
+                            columns={recallColumns}
+                            onrowselection={handleRecallGroupSelection}
+                            selected-rows={selectedGroupsToRecall}
+                            max-row-selection="100">
+                        </lightning-datatable>
+                    </div>
+                    <footer class="slds-modal__footer">
+                        <lightning-button label="Cancel" onclick={closeRecallSelectionModal}></lightning-button>
+                        <lightning-button label="Confirm Recall" variant="brand" onclick={confirmRecall} class="slds-m-left_x-small"></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open"></div>
+        </template>
+
+
+        <template if:true={paginatedSelectedRecords.length}>
+
+            <lightning-card>
+                <div class="custom-datatable-wrapper">
+                    <c-custom-lookup-datatable key-field="Id" data={paginatedSelectedRecords} columns={columns}
+                        draft-values={draftValues} onvaluechange={handleValueChange} onsave={handleSaveInlineEdit}
+                        onrowaction={handleRowAction} hide-checkbox-column edit = {isLookupEdit}>
+                    </c-custom-lookup-datatable>
+                    <div class="slds-m-around_medium">
+                        <div class="slds-float_right">
+                            <lightning-button label="Previous" onclick={handleSelectedPrevious}
+                                disabled={isSelectedFirstPage} style="margin-right:10px;"></lightning-button>
+
+                            <lightning-button label="Next" onclick={handleSelectedNext} disabled={isSelectedLastPage}>
+                            </lightning-button>
+
+                        </div>
+                        <br>
+                    </div>
+                    <br>
+                </div>
+
+
+                <template if:true={isModalOpen2}>
+                    <section role="dialog" class="slds-modal slds-fade-in-open">
+                        <div class="slds-modal__container custom-modal">
+
+                            <header class="slds-modal__header">
+                                <h2 class="slds-text-heading_medium">
+                                    Additional Recipients - {selectedGroupName}
+                                </h2>
+                            </header>
+
+                            <div class="slds-modal__content slds-p-around_medium modal-body">
+
+                                <div
+                                    class="lookup-bar slds-grid slds-grid_vertical-align-center slds-wrap slds-p-bottom_small">
+                                    <div class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2">
+                                        <c-datatable-multi-lookup onusersselected={handleUsersSelected}>
+                                        </c-datatable-multi-lookup>
+                                    </div>
+                                    <div
+                                        class="slds-col slds-size_1-of-1 slds-medium-size_1-of-2 slds-align_absolute-center">
+                                        <lightning-button class="button" label="Add Users" variant="brand"
+                                            onclick={handleAddRecipients}>
+                                        </lightning-button>
+                                    </div>
+                                </div>
+                                <lightning-card class="entire-datatable">
+
+                                    <div class="recipients-table">
+                                        <div class="recipients-scroll">
+                                            <lightning-datatable key-field="recipientId" data={selectedRecipients}
+                                                columns={recipientColumns} hide-checkbox-column
+                                                onrowaction={handleRecipientRowAction} class="compact-datatable">
+                                            </lightning-datatable>
+                                        </div>
+                                    </div>
+
+                                </lightning-card>
+                            </div>
+
+                            <footer class="slds-modal__footer">
+                                <lightning-button label="Close" onclick={closeModal}></lightning-button>
+                            </footer>
+                        </div>
+                    </section>
+                    <div class="slds-backdrop slds-backdrop_open"></div>
+                </template>
+
+                <template if:false={isTeamsVisible}>
+                    <div class="custom-datatable-wrapper">
+                        <lightning-datatable key-field="Id" data={paginatedDealQuotes} columns={quoteColumns}
+                            selected-rows={selectedQuoteIds} onrowselection={handleQuoteRowSelection}
+                            max-row-selection="10">
+                        </lightning-datatable>
+                        <div class="slds-m-around_medium">
+                            <div class="slds-float_right">
+                                <lightning-button label="Previous" onclick={handleQuotesPrevious}
+                                    disabled={isQuotesFirstPage} style="margin-right:10px;"></lightning-button>
+                                <lightning-button label="Next" onclick={handleQuotesNext} disabled={isQuotesLastPage}>
+                                </lightning-button>
+                            </div>
+                        </div>
+                    </div>
+                </template>
+                <template if:true={isTeamsVisible}>
+                    <div class="custom-datatable-wrapper">
+                        <lightning-datatable key-field="Id" data={paginatedSavedResponseQuotes} columns={quoteColumns}
+                            hide-checkbox-column>
+                        </lightning-datatable>
+                        <div class="slds-m-around_medium">
+                            <div class="slds-float_right">
+                                <lightning-button label="Previous" onclick={handlePreviousPage} disabled={isFirstPage}
+                                    style="margin-right:10px;"></lightning-button>
+                                <lightning-button label="Next" onclick={handleNextPage} disabled={isLastPage}>
+                                </lightning-button>
+                            </div>
+                        </div>
+                    </div>
+                </template>
+
+
+            </lightning-card>
+
+            <template if:true={isTeamsVisible}>
+                <div class="custom-datatable-wrapper">
+                    <lightning-datatable key-field="Id" data={paginatedSavedResponseQuotes} columns={quoteColumns}
+                        hide-checkbox-column>
+                    </lightning-datatable>
+                    <div class="slds-m-around_medium">
+                        <div class="slds-float_right">
+                            <lightning-button label="Previous" onclick={handlePreviousPage} disabled={isFirstPage}
+                                style="margin-right:10px;"></lightning-button>
+                            <lightning-button label="Next" onclick={handleNextPage} disabled={isLastPage}>
+                            </lightning-button>
+                        </div>
+                    </div>
+                </div>
+            </template>
+
+
+        </template>
+        <template if:true={paginatedSelectedRecords.length}>
+            <div class="slds-m-around_medium">
+                <lightning-button label="Generate Tables" variant="brand" onclick={generateTables}
+                    disabled={isGenerateTableButtonDisabled}></lightning-button>
+            </div>
+        </template>
+        <template if:true={dynamicTables}>
+            <template for:each={dynamicTables} for:item="table" for:index="tableIndex">
+                <div key={table.groupName} class="slds-m-around_medium">
+                    <lightning-card title={table.groupName}>
+
+                        <div style="overflow-x: auto; display: block;">
+                            <table class="slds-table slds-table_bordered slds-table_cell-buffer">
+                                <thead>
+                                    <tr>
+
+                                        <th style="min-width: 90px;">
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Quote">
+                                                Quote
+                                                <lightning-helptext content={label.quoteLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+                                        <th style="min-width: 90px;">
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="P/N">
+                                                P/N
+                                                <lightning-helptext content={label.partNumberLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+
+                                        <th style="min-width: 250px;">
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Description">
+                                                Description
+                                                <lightning-helptext content={label.descriptionLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+
+                                        <th style="min-width: 70px;">
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Effort Hours">
+                                                Effort Hours
+                                                <lightning-helptext content={label.effortHoursLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+
+                                        <th style="min-width: 70px;">
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Cost">
+                                                Cost
+                                                <lightning-helptext content={label.costLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+
+                                        <th style="min-width: 70px;">
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Price">
+                                                Price
+                                                <lightning-helptext content={label.priceLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+
+                                        <th style="min-width: 100px;">
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Charge Method">
+                                                Charge Method
+                                                <lightning-helptext content={label.chargeMethodLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+
+                                        <th style="min-width: 200px;">
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Proposal Mgmt Comments">
+                                                Proposal Mgmt Comments
+                                                <lightning-helptext content={label.proposalMgmtCommentsLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+
+                                        <template if:true={table.isProjectManagement}>
+                                            <th style="min-width: 200px;">
+                                                <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                    title="Project Management Comments">
+                                                    Project Management Comments
+                                                    <lightning-helptext content={label.projectMgmtCommentsLabel}
+                                                        class="slds-m-left_x-small"></lightning-helptext>
+                                                </div>
+                                            </th>
+                                        </template>
+
+                                        <template if:false={table.isProjectManagement}>
+                                            <th>
+                                                <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                    title="Functional Group Comments">
+                                                    Functional Group Comments
+                                                    <lightning-helptext content={label.functionalGroupCommentsLabel}
+                                                        class="slds-m-left_x-small"></lightning-helptext>
+                                                </div>
+                                            </th>
+                                        </template>
+
+                                        <template if:true={table.hasExtraFields}>
+                                            <th>
+                                                <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                    title="Lead Time Supported?">
+                                                    Lead Time Supported?
+                                                    <lightning-helptext content={label.leadTimeSupportedLabel}
+                                                        class="slds-m-left_x-small"></lightning-helptext>
+                                                </div>
+                                            </th>
+
+                                            <th>
+                                                <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                    title="Phase I Date">
+                                                    Phase I Date
+                                                    <lightning-helptext content={label.phase1DateLabel}
+                                                        class="slds-m-left_x-small"></lightning-helptext>
+                                                </div>
+                                            </th>
+
+                                            <th style="min-width: 200px;">
+                                                <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                    title="Phase I Information">
+                                                    Phase I Information
+                                                    <lightning-helptext content={label.phase1InformationLabel}
+                                                        class="slds-m-left_x-small"></lightning-helptext>
+                                                </div>
+                                            </th>
+
+                                            <th>
+                                                <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                    title="Phase II Date">
+                                                    Phase II Date
+                                                    <lightning-helptext content={label.phase2DateLabel}
+                                                        class="slds-m-left_x-small"></lightning-helptext>
+                                                </div>
+                                            </th>
+
+                                            <th style="min-width: 200px;">
+                                                <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                    title="Phase II Information">
+                                                    Phase II Information
+                                                    <lightning-helptext content={label.phase2InformationLabel}
+                                                        class="slds-m-left_x-small"></lightning-helptext>
+                                                </div>
+                                            </th>
+
+                                            <th>
+                                                <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                    title="Earliest Delivery Date">
+                                                    Earliest Delivery Date
+                                                    <lightning-helptext content={label.earliestDeliveryDateLabel}
+                                                        class="slds-m-left_x-small"></lightning-helptext>
+                                                </div>
+                                            </th>
+
+                                        </template>
+                                        <th>
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Clone">
+                                                Clone
+                                                <lightning-helptext content={label.copyLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={table.quotes} for:item="quote" for:index="quoteIndex">
+                                        <tr key={quote.Id}>
+                                            <td>{quote.Name}</td>
+                                            <td>
+                                                <lightning-input type="text" name="pn" data-table-index={tableIndex}
+                                                    data-quote-index={quoteIndex} style="min-width: 90px;"
+                                                    value={quote.PN} onchange={handleInputChange}></lightning-input>
+                                            </td>
+                                            <td>
+                                                <lightning-input type="text" name="Description"
+                                                    style="min-width: 250px;" value={quote.Description}>
+                                                </lightning-input>
+                                            </td>
+                                            <td>
+                                                <lightning-input type="number" name="EffortHours"
+                                                    data-table-index={tableIndex} data-quote-index={quoteIndex}
+                                                    style="min-width: 70px;" value={quote.EffortHours}
+                                                    onchange={handleInputChange}></lightning-input>
+                                            </td>
+                                            <td>
+                                                <lightning-input type="number" name="Cost" data-table-index={tableIndex}
+                                                    data-quote-index={quoteIndex} style="min-width: 70px;"
+                                                    value={quote.Cost} onchange={handleInputChange}></lightning-input>
+
+                                            </td>
+                                            <td>
+                                                <lightning-input type="number" name="price"
+                                                    data-table-index={tableIndex} data-quote-index={quoteIndex}
+                                                    style="min-width: 70px;" value={quote.price}
+                                                    onchange={handleInputChange}></lightning-input>
+                                            </td>
+                                            <td>
+                                                <lightning-input type="text" name="ChargeMethod"
+                                                    data-table-index={tableIndex} data-quote-index={quoteIndex}
+                                                    style="min-width: 100px;" value={quote.ChargeMethod}
+                                                    onchange={handleInputChange}></lightning-input>
+                                            </td>
+                                            <td>
+                                                <lightning-input type="text" name="PMComments"
+                                                    data-table-index={tableIndex} data-quote-index={quoteIndex}
+                                                    style="min-width: 200px;" value={quote.PMComments}
+                                                    onchange={handleInputChange}></lightning-input>
+                                            </td>
+                                            <template if:true={table.isProjectManagement}>
+                                                <td>
+                                                    <lightning-input type="text" name="ProjectManagementComments"
+                                                        data-table-index={tableIndex} data-quote-index={quoteIndex}
+                                                        style="min-width: 200px;"
+                                                        value={quote.ProjectManagementComments}
+                                                        onchange={handleInputChange}></lightning-input>
+                                                </td>
+                                            </template>
+                                            <template if:false={table.isProjectManagement}>
+                                                <td>
+                                                    <lightning-input type="text" name="FunctionalGroupComments"
+                                                        data-table-index={tableIndex} data-quote-index={quoteIndex}
+                                                        style="min-width: 200px;" value={quote.FunctionalGroupComments}
+                                                        onchange={handleInputChange}></lightning-input>
+                                                </td>
+                                            </template>
+
+
+                                            <template if:true={table.hasExtraFields}>
+                                                <td>
+                                                    <lightning-combobox name="leadTimeSupported"
+                                                        data-table-index={tableIndex} data-quote-index={quoteIndex}
+                                                        value={quote.leadTimeSupported} options={comboboxOptions}
+                                                        onchange={handleLeadTimeChange}>
+                                                    </lightning-combobox>
+                                                </td>
+                                                <td>
+                                                    <lightning-input type="date" name="phase1Date"
+                                                        data-table-index={tableIndex} data-quote-index={quoteIndex}
+                                                        style="min-width: 150px;" disabled={quote.isPhase1Disabled}
+                                                        value={quote.Phase1Date}>
+                                                    </lightning-input>
+                                                </td>
+                                                <td>
+                                                    <lightning-input type="text" name="phase1Information"
+                                                        data-table-index={tableIndex} data-quote-index={quoteIndex}
+                                                        style="min-width: 200px;" disabled={quote.isPhase1Disabled}
+                                                        value={quote.phase1Information} onchange={handleInputChange}>
+                                                    </lightning-input>
+                                                </td>
+
+                                                <td>
+                                                    <lightning-input type="date" name="phase2Date"
+                                                        data-table-index={tableIndex} data-quote-index={quoteIndex}
+                                                        style="min-width: 150px;" disabled={quote.isPhase2Disabled}
+                                                        value={quote.phase2Date} onchange={handleInputChange}>
+                                                    </lightning-input>
+                                                </td>
+                                                <td>
+                                                    <lightning-input type="text" name="phase2Information"
+                                                        data-table-index={tableIndex} data-quote-index={quoteIndex}
+                                                        style="min-width: 200px;" disabled={quote.isPhase2Disabled}
+                                                        value={quote.phase2Information} onchange={handleInputChange}>
+                                                    </lightning-input>
+                                                </td>
+                                                <td>
+                                                    <lightning-input type="date" name="earliestDate"
+                                                        data-table-index={tableIndex} data-quote-index={quoteIndex}
+                                                        style="min-width: 150px;"
+                                                        disabled={quote.isEarliestDateDisabled}
+                                                        value={quote.earliestDate} onchange={handleInputChange}>
+                                                    </lightning-input>
+                                                </td>
+                                            </template>
+                                            <td>
+                                                <lightning-button-icon icon-name="utility:copy" alternative-text="Clone"
+                                                    variant="bare" class="slds-m-left_xx-small"
+                                                    data-table-index={tableIndex} data-quote-index={quoteIndex}
+                                                    onclick={handleCloneQuoteBeforeSave}>
+                                                </lightning-button-icon>
+                                            </td>
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                        <div class="slds-m-around_medium">
+                            <lightning-button label="Save" variant="brand" data-table-index={tableIndex}
+                                onclick={handleSaveTable}>
+
+                            </lightning-button>
+                            <lightning-button label="Cancel" variant="neutral" class="slds-m-left_small"
+                                data-table-index={tableIndex} onclick={handleCancelTable}>
+                            </lightning-button>
+
+                        </div>
+                    </lightning-card>
+                </div>
+            </template>
+        </template>
+
+        <template if:true={isCloneModalOpen}>
+            <section role="dialog" class="slds-modal slds-fade-in-open slds-modal_medium">
+                <div class="slds-modal__container"
+                    style="border-radius: 10px; box-shadow: 0 4px 16px rgba(0, 0, 0, 0.2);">
+                    <header class="slds-modal__header"
+                        style="background-color: #f4f6f9; border-bottom: 1px solid #d8dde6;">
+                        <h2 class="slds-text-heading_medium" style="font-weight: bold; color: #333;">Clone Confirmation
+                        </h2>
+                        <button class="slds-button slds-button_icon slds-modal__close slds-button_icon-inverse"
+                        title="Close" onclick={closeCloneModal}>
+                        <lightning-icon icon-name="utility:close" alternative-text="close" variant="inverse"></lightning-icon>
+                    </button>
+                    </header>
+                    <div class="slds-modal__content slds-p-around_medium" style="line-height: 1.5; color: #555;">
+                        <p style="font-size: 16px;">Did you save your responses?</p>
+                        <lightning-radio-group name="saveConfirmation" label="Select an option" options={cloneOptions}
+                            value={cloneOptionSelected} onchange={handleCloneOptionChange} class="slds-m-top_medium">
+                        </lightning-radio-group>
+                    </div>
+                    <footer class="slds-modal__footer"
+                        style="background-color: #f4f6f9; border-top: 1px solid #d8dde6;">
+                        <lightning-button label="Cancel" onclick={closeCloneModal} class="slds-m-right_small"
+                            style="background-color: #d8dde6; color: #333; border-radius: 6px;"></lightning-button>
+                        <lightning-button label="Confirm" variant="brand" onclick={confirmClone}
+                            style="border-radius: 6px;"></lightning-button>
+                    </footer>
+                </div>
+            </section>
+            <div class="slds-backdrop slds-backdrop_open" style="background-color: rgba(0, 0, 0, 0.5);"></div>
+        </template>
+
+        <template for:each={savedResponseTables} for:item="table" for:index="tableIndex">
+            <div key={table.groupName} class="slds-m-around_medium">
+                <lightning-card>
+                    <div class="slds-grid slds-grid_align-spread slds-m-bottom_small">
+                        <div>
+
+                            <h2 style="font-weight: bold; font-size: 16px;">{table.groupName}</h2>
+                        </div>
+                        <div>
+                            <template if:true={isReminderDisabled}>
+                                <lightning-button label="Reminder" variant="brand" data-table-index={tableIndex}
+                                    onclick={handleGroupReminder}></lightning-button>
+                            </template>
+
+                        </div>
+                    </div>
+                    <div style="overflow-x: auto; display: block;">
+                        <div style="min-height: 300px; overflow-y: auto;">
+                            <table class="slds-table slds-table_bordered slds-table_cell-buffer">
+                                <thead>
+                                    <tr>
+                                        <th style="min-width: 90px;">
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Quote">
+                                                Quote
+                                                <lightning-helptext content={label.quoteLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+                                        <th style="min-width: 90px;">
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="P/N">
+                                                P/N
+                                                <lightning-helptext content={label.partNumberLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+
+                                        <th style="min-width: 250px;">
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Description">
+                                                Description
+                                                <lightning-helptext content={label.descriptionLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+
+                                        <th style="min-width: 70px;">
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Effort Hours">
+                                                Effort Hours
+                                                <lightning-helptext content={label.effortHoursLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+
+                                        <th style="min-width: 70px;">
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Cost">
+                                                Cost
+                                                <lightning-helptext content={label.costLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+
+                                        <th style="min-width: 70px;">
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Price">
+                                                Price
+                                                <lightning-helptext content={label.priceLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+
+                                        <th style="min-width: 100px;">
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Charge Method">
+                                                Charge Method
+                                                <lightning-helptext content={label.chargeMethodLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+
+                                        <th style="min-width: 200px;">
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Proposal Mgmt Comments">
+                                                Proposal Mgmt Comments
+                                                <lightning-helptext content={label.proposalMgmtCommentsLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+
+                                        <template if:true={table.isProjectManagement}>
+                                            <th style="min-width: 200px;">
+                                                <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                    title="Project Management Comments">
+                                                    Project Management Comments
+                                                    <lightning-helptext content={label.projectMgmtCommentsLabel}
+                                                        class="slds-m-left_x-small"></lightning-helptext>
+                                                </div>
+                                            </th>
+                                        </template>
+
+                                        <template if:false={table.isProjectManagement}>
+                                            <th>
+                                                <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                    title="Functional Group Comments">
+                                                    Functional Group Comments
+                                                    <lightning-helptext content={label.functionalGroupCommentsLabel}
+                                                        class="slds-m-left_x-small"></lightning-helptext>
+                                                </div>
+                                            </th>
+                                        </template>
+
+                                        <template if:true={table.hasExtraFields}>
+                                            <th>
+                                                <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                    title="Lead Time Supported?">
+                                                    Lead Time Supported?
+                                                    <lightning-helptext content={label.leadTimeSupportedLabel}
+                                                        class="slds-m-left_x-small"></lightning-helptext>
+                                                </div>
+                                            </th>
+
+                                            <th>
+                                                <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                    title="Phase I Date">
+                                                    Phase I Date
+                                                    <lightning-helptext content={label.phase1DateLabel}
+                                                        class="slds-m-left_x-small"></lightning-helptext>
+                                                </div>
+                                            </th>
+
+                                            <th style="min-width: 200px;">
+                                                <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                    title="Phase I Information">
+                                                    Phase I Scope
+                                                    <lightning-helptext content={label.phase1InformationLabel}
+                                                        class="slds-m-left_x-small"></lightning-helptext>
+                                                </div>
+                                            </th>
+
+                                            <th>
+                                                <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                    title="Phase II Date">
+                                                    Phase II Date
+                                                    <lightning-helptext content={label.phase2DateLabel}
+                                                        class="slds-m-left_x-small"></lightning-helptext>
+                                                </div>
+                                            </th>
+
+                                            <th style="min-width: 200px;">
+                                                <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                    title="Phase II Information">
+                                                    Phase II Scope
+                                                    <lightning-helptext content={label.phase2InformationLabel}
+                                                        class="slds-m-left_x-small"></lightning-helptext>
+                                                </div>
+                                            </th>
+
+                                            <th>
+                                                <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                    title="Earliest Delivery Date">
+                                                    Earliest Delivery Date
+                                                    <lightning-helptext content={label.earliestDeliveryDateLabel}
+                                                        class="slds-m-left_x-small"></lightning-helptext>
+                                                </div>
+                                            </th>
+
+                                        </template>
+                                        <th>
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Delete">
+                                                Delete
+                                                <lightning-helptext content={label.deleteLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+                                        <template if:true={isReminderDisabled}>
+                                            <th>Notify</th>
+                                        </template>
+
+                                        <th>
+                                            <div class="slds-truncate slds-grid slds-grid_vertical-align-center"
+                                                title="Clone">
+                                                Clone
+                                                <lightning-helptext content={label.copyLabel}
+                                                    class="slds-m-left_x-small"></lightning-helptext>
+                                            </div>
+                                        </th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    <template for:each={table.quotes} for:item="quote" for:index="quoteIndex">
+                                        <tr key={quote.Id}>
+                                            <td style="min-width: 90px;">{quote.Name}</td>
+                                            <td>
+                                                <lightning-input type="text" value={quote.PN} style="min-width: 90px;"
+                                                    data-table-index={tableIndex} data-quote-index={quoteIndex}
+                                                    name="PN" disabled={table.disableFields}
+                                                    onchange={handleSavedResponseChange}>
+                                                </lightning-input>
+                                            </td>
+                                            <td>
+                                                <lightning-input type="text" value={quote.Description}
+                                                    style="min-width: 250px;" data-table-index={tableIndex}
+                                                    data-quote-index={quoteIndex} name="Description"
+                                                    disabled={table.disableFields} onchange={handleSavedResponseChange}>
+                                                </lightning-input>
+                                            </td>
+                                            <td>
+                                                <lightning-input type="number" value={quote.EffortHours}
+                                                    style="min-width: 70px;" data-table-index={tableIndex}
+                                                    data-quote-index={quoteIndex} name="EffortHours"
+                                                    disabled={table.disableFields} onchange={handleSavedResponseChange}>
+                                                </lightning-input>
+                                            </td>
+                                            <td>
+                                                <lightning-input type="number" value={quote.Cost}
+                                                    style="min-width: 70px;" data-table-index={tableIndex}
+                                                    data-quote-index={quoteIndex} name="Cost"
+                                                    disabled={table.disableFields} onchange={handleSavedResponseChange}>
+                                                </lightning-input>
+                                            </td>
+                                            <td>
+                                                <lightning-input type="number" value={quote.Price}
+                                                    style="min-width: 70px;" data-table-index={tableIndex}
+                                                    data-quote-index={quoteIndex} name="Price"
+                                                    disabled={table.disableFields} onchange={handleSavedResponseChange}>
+                                                </lightning-input>
+                                            </td>
+                                            <td>
+                                                <lightning-input type="text" value={quote.ChargeMethod}
+                                                    style="min-width: 100px;" data-table-index={tableIndex}
+                                                    data-quote-index={quoteIndex} name="ChargeMethod"
+                                                    disabled={table.disableFields} onchange={handleSavedResponseChange}>
+                                                </lightning-input>
+                                            </td>
+
+                                            <td>
+                                                <lightning-input type="text" value={quote.PMComments}
+                                                    style="min-width: 200px;" data-table-index={tableIndex}
+                                                    data-quote-index={quoteIndex} name="PMComments"
+                                                    disabled={table.disableFields} onchange={handleSavedResponseChange}>
+                                                </lightning-input>
+                                            </td>
+
+                                            <template if:true={table.isProjectManagement}>
+                                                <td>
+                                                    <lightning-input type="text" value={quote.ProjectManagementComments}
+                                                        style="min-width: 200px;" data-table-index={tableIndex}
+                                                        data-quote-index={quoteIndex} name="ProjectManagementComments"
+                                                        disabled={table.disableFields}
+                                                        onchange={handleSavedResponseChange}>
+                                                    </lightning-input>
+                                                </td>
+                                            </template>
+                                            <template if:false={table.isProjectManagement}>
+                                                <td>
+                                                    <lightning-input type="text" value={quote.FunctionalGroupComments}
+                                                        style="min-width: 200px;" data-table-index={tableIndex}
+                                                        data-quote-index={quoteIndex} name="FunctionalGroupComments"
+                                                        disabled={table.disableFields}
+                                                        onchange={handleSavedResponseChange}>
+                                                    </lightning-input>
+                                                </td>
+                                            </template>
+                                            <template if:true={table.hasExtraFields}>
+                                                <td>
+                                                    <lightning-combobox name="LeadTimeSupported"
+                                                        value={quote.LeadTimeSupported} style="min-width: 150px;"
+                                                        data-table-index={tableIndex} data-quote-index={quoteIndex}
+                                                        options={comboboxOptions} disabled={table.disableFields}
+                                                        onchange={handleSavedResponseChange}>
+                                                    </lightning-combobox>
+                                                </td>
+                                                <td>
+                                                    <lightning-input type="date" value={quote.Phase1Date}
+                                                        style="min-width: 150px;" data-table-index={tableIndex}
+                                                        data-quote-index={quoteIndex} name="Phase1Date"
+                                                        disabled={quote.isPhase1Disabled}
+                                                        onchange={handleSavedResponseChange}>
+                                                    </lightning-input>
+                                                </td>
+                                                <td>
+                                                    <lightning-input type="text" value={quote.Phase1Information}
+                                                        style="min-width: 200px;" data-table-index={tableIndex}
+                                                        data-quote-index={quoteIndex} name="Phase1Information"
+                                                        disabled={quote.isPhase1Disabled}
+                                                        onchange={handleSavedResponseChange}>
+                                                    </lightning-input>
+                                                </td>
+                                                <td>
+                                                    <lightning-input type="date" value={quote.Phase2Date}
+                                                        style="min-width: 150px;" data-table-index={tableIndex}
+                                                        data-quote-index={quoteIndex} name="Phase2Date"
+                                                        disabled={quote.isPhase2Disabled}
+                                                        onchange={handleSavedResponseChange}>
+                                                    </lightning-input>
+                                                </td>
+                                                <td>
+                                                    <lightning-input type="text" value={quote.Phase2Information}
+                                                        style="min-width: 200px;" data-table-index={tableIndex}
+                                                        data-quote-index={quoteIndex} name="Phase2Information"
+                                                        disabled={quote.isPhase2Disabled}
+                                                        onchange={handleSavedResponseChange}>
+                                                    </lightning-input>
+                                                </td>
+                                                <td>
+                                                    <lightning-input type="date" value={quote.EarliestDate}
+                                                        style="min-width: 150px;" data-table-index={tableIndex}
+                                                        data-quote-index={quoteIndex} name="EarliestDate"
+                                                        disabled={quote.isEarliestDateDisabled}
+                                                        onchange={handleSavedResponseChange}>
+                                                    </lightning-input>
+                                                </td>
+                                            </template>
+                                            <td>
+                                                <lightning-button-icon icon-name="utility:close"
+                                                    alternative-text="Remove" variant="bare"
+                                                    class="slds-m-left_xx-small" data-table-index={tableIndex}
+                                                    data-quote-index={quoteIndex} disabled={table.disableFields}
+                                                    onclick={handleRemoveQuote}>
+                                                </lightning-button-icon>
+                                            </td>
+                                            <template if:true={isReminderDisabled}>
+                                                <td>
+                                                    <lightning-button-icon icon-name="utility:notification"
+                                                        alternative-text="Notify" variant="bare"
+                                                        class="slds-m-left_xx-small" data-table-index={tableIndex}
+                                                        data-quote-index={quoteIndex} disabled={table.disableFields}
+                                                        onclick={handleNotify}>
+                                                    </lightning-button-icon>
+                                                </td>
+                                            </template>
+                                            <td>
+                                                <lightning-button-icon icon-name="utility:copy" alternative-text="Clone"
+                                                    variant="bare" class="slds-m-left_xx-small"
+                                                    data-table-index={tableIndex} data-quote-index={quoteIndex}
+                                                    disabled={table.disableFields} onclick={handleCloneQuote}>
+                                                </lightning-button-icon>
+                                            </td>
+
+                                        </tr>
+                                    </template>
+                                </tbody>
+                            </table>
+                        </div>
+                    </div>
+                    <div class="slds-grid slds-m-around_medium">
+                        <div style="margin-left: auto;margin-right: -18px;">
+                            <lightning-button label="Save Changes" style="margin-right:10px;"
+                                data-table-index={tableIndex} disabled={table.disableFields}
+                                onclick={handleSaveUpdatedResponses}>
+                            </lightning-button>
+                            <lightning-button label="Submit" variant="brand" data-table-index={tableIndex}
+                                disabled={table.isEditable} onclick={handleSubmitResponses}>
+                            </lightning-button>
+
+                        </div>
+                    </div>
+
+
+                </lightning-card>
+            </div>
+        </template>
+
+
+
+    </lightning-card>
+</template>
